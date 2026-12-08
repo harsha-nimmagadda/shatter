@@ -112,15 +112,16 @@ Two original chiptune loops (Music on/off + volume settings); break sounds climb
 
 ## Endless mode (v1.3, 2026-12-08)
 - Waves of generated layouts. Clearing a wave shows "WAVE n" and starts the next; lives and score carry; ball speed restarts
-  each wave at `420 + 8·(wave−1)` capped at 580 (then the normal +1.2%/brick ramp, max 900).
+  each wave at `420 + 25·(wave−1)` capped at 760 (then the normal +1.2%/brick ramp, max 900).
 - Generator: `generateWave(seed, wave)` in `src/engine/generator.ts` (pure, deterministic). Picks a symmetric pattern
   family (picture-like shapes, stripes, diamonds, arches, checkers, frames…) and fills it. Difficulty by wave:
   rows 5→10, HP mix shifts from 1s toward 2s/3s, special bricks unlock: bombs wave 2, sliding tabs 3, clips 4 (only as
   short walls/caps, gates ≥ 2 cells, never sealing), invisible ink 6, re-sketching 8; specials capped per wave. Every
-  layout must pass `validateLevel`; the generator retries (bounded) until it does. Counting hits per wave ~40–110.
+  layout must pass `validateLevel`; the generator retries (bounded) until it does. Counting hits per wave ~26 rising to ≤ 66 (short, ~1 min waves; difficulty comes from speed and specials).
 - Two ways to play: **Endless** (random seed) and **Daily** (seed = UTC date, same waves for everyone that day).
 - Saved locally: best wave and best score for Endless, and per-day best for Daily.
-- Difficulty is tuned with the simulator: Casual bot median ≈ wave 8, Novice ≈ wave 4.
+- Tuned with the simulator (`npm run sim -- --endless`, 2026-12-08): ~64 s per wave; Novice bot median wave 5, Casual 13
+  (p10 5, p90 28); lives lost per wave climb from ~0.3 early to ~0.75 by wave 20.
 
 ## Co-op (v1.3, 2026-12-08)
 - Two players clear one shared brick field. Each player has their own paddle, ball(s), capsules, power-ups and lives;

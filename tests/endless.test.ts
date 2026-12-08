@@ -9,11 +9,12 @@ import { CONFIG, createWorld, generateWave } from '../src/engine';
 import { buildEndlessCases, endlessCsvHeader, endlessCsvRow, runEndless, summarizeEndless } from '../src/sim';
 
 describe('endless wave state', () => {
-  it('start speed ramps 8 per wave from 420 and caps at 580', () => {
+  it('start speed ramps 25 per wave from 420 and caps at 760', () => {
     expect(waveStartSpeed(1)).toBe(420);
-    expect(waveStartSpeed(2)).toBe(428);
-    expect(waveStartSpeed(21)).toBe(580);
-    expect(waveStartSpeed(500)).toBe(580);
+    expect(waveStartSpeed(2)).toBe(445);
+    expect(waveStartSpeed(14)).toBe(745);
+    expect(waveStartSpeed(15)).toBe(760);
+    expect(waveStartSpeed(500)).toBe(760);
     expect(waveStartSpeed(0)).toBe(420);
     expect(waveStartSpeed(NaN)).toBe(420);
   });
@@ -122,8 +123,8 @@ describe('saved endless run', () => {
 describe('endless in the engine and attract', () => {
   it('a wave world starts and resets at its own start speed', () => {
     const w = createWorld(generateWave(11, 5), { seed: 1, startSpeed: waveStartSpeed(5) });
-    expect(w.speed).toBe(452);
-    expect(w.startSpeed).toBe(452);
+    expect(w.speed).toBe(520);
+    expect(w.startSpeed).toBe(520);
     expect(createWorld(generateWave(11, 1), { seed: 1 }).startSpeed).toBe(CONFIG.startSpeed);
   });
   it('the title demo sometimes plays a generated wave, deterministically', () => {

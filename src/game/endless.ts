@@ -17,8 +17,8 @@ export interface EndlessRun {
 }
 
 export const ENDLESS_START_SPEED = 420;
-export const ENDLESS_SPEED_STEP = 8;
-export const ENDLESS_MAX_START_SPEED = 580;
+export const ENDLESS_SPEED_STEP = 25;
+export const ENDLESS_MAX_START_SPEED = 760;
 export const MAX_WAVE = 999;
 const MAX_LIVES = 99;
 

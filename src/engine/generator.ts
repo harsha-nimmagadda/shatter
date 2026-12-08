@@ -69,9 +69,10 @@ function clampWave(wave: number): number {
 export function waveParams(wave: number): WaveParams {
   const w = clampWave(wave);
   const rows = Math.min(10, 5 + Math.floor(w / 2));
-  const targetHits = Math.min(100, Math.round(40 + 65 * ((w - 1) / (w + 9))));
-  const minHits = Math.max(28, targetHits - 12);
-  const maxHits = Math.min(HARD_MAX_HITS, targetHits + 14);
+  // Endless waves are short and snappy (~40-60 s each); difficulty comes from speed and specials, not length.
+  const targetHits = Math.min(66, Math.round(26 + 44 * ((w - 1) / (w + 9))));
+  const minHits = Math.max(18, targetHits - 8);
+  const maxHits = Math.min(HARD_MAX_HITS, targetHits + 10);
 
   const hp3 = w < 3 ? 0 : Number((0.05 + 0.35 * Math.min(1, (w - 3) / 25)).toFixed(3));
   const hp2 = Number((0.12 + 0.3 * Math.min(1, (w - 1) / 16)).toFixed(3));

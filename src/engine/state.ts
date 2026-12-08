@@ -100,6 +100,8 @@ export interface World {
   status: 'serve' | 'playing' | 'won' | 'gameover';
   /** Current ball speed. */
   speed: number;
+  /** Speed the ball starts at and returns to after a lost life (Endless raises it per wave). */
+  startSpeed: number;
   /** PRNG state (see rng.ts). */
   rng: number;
   events: GameEvent[];
@@ -155,6 +157,8 @@ export function createWorld(
     forcedPower?: PowerType;
     featured?: PowerType;
     dropChance?: number;
+    /** Initial ball speed and the speed a lost life resets to (default CONFIG.startSpeed). */
+    startSpeed?: number;
   } = {},
 ): World {
   const paddle = { x: CONFIG.width / 2, y: CONFIG.paddleY, w: CONFIG.paddleW, h: CONFIG.paddleH };
@@ -170,7 +174,8 @@ export function createWorld(
     score: opts.score ?? 0,
     lives: opts.lives ?? CONFIG.lives,
     status: 'serve',
-    speed: CONFIG.startSpeed,
+    speed: opts.startSpeed ?? CONFIG.startSpeed,
+    startSpeed: opts.startSpeed ?? CONFIG.startSpeed,
     rng: (opts.seed ?? 1) >>> 0,
     events: [],
     time: 0,

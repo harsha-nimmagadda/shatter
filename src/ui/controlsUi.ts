@@ -18,6 +18,8 @@ export interface UiHooks {
   onPlay(): void;
   /** LEVELS on the title. */
   onLevels(): void;
+  /** ENDLESS on the title. */
+  onEndless?(): void;
   /** LEVELS on the pause overlay. */
   onPauseLevels(): void;
   /** The pause menu was closed by the player (not by quitting): play continues. */
@@ -135,6 +137,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   const startBtn = el('button', 'ui-btn big', 'PLAY');
   startBtn.dataset.primary = '1';
   const levelsBtn = el('button', 'ui-btn mid', 'LEVELS');
+  const endlessBtn = el('button', 'ui-btn mid', 'ENDLESS');
   const tip = el('p', 'ui-tip', 'Catch the falling power-ups. Red spiky ones are trouble!');
   const settingsBtn = el('button', 'ui-btn small', 'SETTINGS');
   const titleFs = el('button', 'ui-btn ui-icon-btn');
@@ -162,7 +165,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
     iosNote.hidden = true;
     nav?.focusInitial(start);
   });
-  start.append(logo, tag, startBtn, levelsBtn, titleRow, installBtn, iosNote, tip);
+  start.append(logo, tag, startBtn, levelsBtn, endlessBtn, titleRow, installBtn, iosNote, tip);
   // First launch on a touch device: ask how to steer. Resolves with the picked mode (saved).
   const askControls = (): Promise<void> =>
     new Promise((resolve) => {
@@ -207,6 +210,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   const choose = async (act: (() => void) | undefined): Promise<void> => {
     startBtn.disabled = true;
     levelsBtn.disabled = true;
+    endlessBtn.disabled = true;
     let hint = '';
     if (!started) {
       sound?.unlock();
@@ -229,6 +233,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
     started = true;
     startBtn.disabled = false;
     levelsBtn.disabled = false;
+    endlessBtn.disabled = false;
     syncHud();
     controls.clearFire();
     if (hint) showHint(hint);
@@ -236,6 +241,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   };
   startBtn.addEventListener('click', () => void choose(hooks?.onPlay));
   levelsBtn.addEventListener('click', () => void choose(hooks?.onLevels));
+  endlessBtn.addEventListener('click', () => void choose(hooks?.onEndless));
   root.appendChild(start);
   void enter(start);
   nav?.register(start);

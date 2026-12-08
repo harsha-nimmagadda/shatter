@@ -1,10 +1,16 @@
-import { CAMPAIGN, createRng, createWorld, step, type CampaignLevel, type Rng, type World } from '../engine';
+import { CAMPAIGN, createRng, createWorld, generateWave, step, type CampaignLevel, type Rng, type World } from '../engine';
 import { createBot, type Bot, type BotSkill } from '../sim/bots';
+import { waveStartSpeed } from './endless';
 
 /** Seconds a finished demo stays on screen before the next level starts. */
 export const ATTRACT_END_HOLD = 2.4;
 /** Give up on a demo level that drags on (e.g. a stuck ball) after this many game seconds. */
 export const ATTRACT_MAX_SEC = 150;
+
+/** Chance that a demo is a generated Endless wave instead of a campaign level. */
+export const ATTRACT_ENDLESS_ODDS = 0.2;
+/** Endless demo waves are drawn from 1..this. */
+export const ATTRACT_ENDLESS_MAX_WAVE = 8;
 
 /** Pure: which campaign level the demo shows next, and which bot plays it (mostly the pro). */
 export function pickAttract(rng: Rng, levelCount: number): { level: number; skill: BotSkill } {
@@ -19,6 +25,8 @@ export class Attract {
   world!: World;
   levelIndex = 0;
   skill: BotSkill = 'pro';
+  /** Wave number when the current demo is a generated Endless wave, else null. */
+  endlessWave: number | null = null;
   private bot!: Bot;
   private readonly rng: Rng;
   private endT = 0;
@@ -39,7 +47,15 @@ export class Attract {
     this.levelIndex = p.level;
     this.skill = p.skill;
     const lv = this.levels[p.level];
-    this.world = createWorld(lv, { seed: this.rng.int(1, 0x7fffffff), levelIndex: p.level, ...(lv.featured ? { featured: lv.featured } : {}) });
+    const seed = this.rng.int(1, 0x7fffffff);
+    if (this.rng.next() < ATTRACT_ENDLESS_ODDS) {
+      const wave = this.rng.int(1, ATTRACT_ENDLESS_MAX_WAVE);
+      this.endlessWave = wave;
+      this.world = createWorld(generateWave(this.rng.int(1, 0x7fffffff), wave), { seed, levelIndex: wave, startSpeed: waveStartSpeed(wave) });
+    } else {
+      this.endlessWave = null;
+      this.world = createWorld(lv, { seed, levelIndex: p.level, ...(lv.featured ? { featured: lv.featured } : {}) });
+    }
     this.bot = createBot(p.skill, this.rng.int(1, 0x7fffffff));
     this.endT = 0;
     this.count++;

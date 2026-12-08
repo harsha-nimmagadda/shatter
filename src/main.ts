@@ -1,7 +1,7 @@
 import './style.css';
 import { View } from './game/view';
 import { Loop } from './game/loop';
-import { CAMPAIGN, CONFIG, LEVEL_1, POWER_TYPES, TEST_LEVELS, createWorld, drainEvents, step, type GameEvent, type Level, type PowerType, type World } from './engine';
+import { CAMPAIGN, CONFIG, LEVEL_1, POWER_TYPES, TEST_LEVELS, createWorld, drainEvents, generateWave, step, waveFamily, type GameEvent, type Level, type PowerType, type World } from './engine';
 import { Controls } from './input/controls';
 import { Renderer } from './render/renderer';
 import { drawGallery } from './render/gallery';
@@ -14,6 +14,11 @@ import { enablePressStates, motionOff, setReduceMotion, wipe } from './ui/motion
 import { Nav } from './ui/nav';
 import { loadProgress, recordWin, saveProgress } from './game/progress';
 import { clearRun, continueRun, loadRun, retryLevel, saveRun, startRun, winLevel, type RunState, type WinOutcome } from './game/run';
+import {
+  bestFor, bestText, clearEndlessRun, isNewBest, loadEndlessRun, loadRecords, nextWave, playAgain, recordResult, resumableRun, saveEndlessRun,
+  saveRecords, startEndless, utcDay, waveStartSpeed, type Best, type EndlessMode, type EndlessRun,
+} from './game/endless';
+import './ui/endless.css';
 import { QUALITY_DPR, QualityGovernor, effectiveQuality } from './game/quality';
 import { introHint, takeFirstRun } from './game/hints';
 import { Attract } from './game/attract';
@@ -73,7 +78,7 @@ const attractParam = Number(params.get('attract'));
 /** Seeds the title-screen demo: the same session seed always shows the same levels. */
 const attractSeed = params.has('attract') && Number.isFinite(attractParam) ? attractParam >>> 0 : (Date.now() ^ (Math.random() * 2 ** 32)) >>> 0;
 
-const mkWorld = (level: Level, o: { lives?: number; score?: number; levelIndex?: number; featured?: PowerType } = {}): World =>
+const mkWorld = (level: Level, o: { lives?: number; score?: number; levelIndex?: number; featured?: PowerType; startSpeed?: number } = {}): World =>
   createWorld(level, {
     seed: (Date.now() ^ (Math.random() * 2 ** 32)) >>> 0,
     ...o,
@@ -99,6 +104,14 @@ let endAt = 0;
 let outcome: WinOutcome | null = null;
 let prevBest = 0;
 let levelsStarted = 0;
+// Endless / Daily: the run at the start of the current wave (null in the campaign), saved records, and the record to beat.
+let endless: EndlessRun | null = null;
+let endlessNext: EndlessRun | null = null;
+let records = loadRecords();
+let recordToBeat: Best = { wave: 0, score: 0 };
+const randomSeed = (): number => (Date.now() ^ (Math.random() * 2 ** 32)) >>> 0;
+const today = (): string => utcDay(new Date());
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 const menus = new Menus(uiRoot, nav, () => controls.clearFire(), fx, {
   star: (i) => {
@@ -151,6 +164,7 @@ function resetFor(w: World): void {
 
 function startLevel(r: RunState): void {
   run = r;
+  endless = null;
   inTest = false;
   const lv = CAMPAIGN[r.levelIndex];
   resetFor(mkWorld(lv, { lives: r.startLives, score: r.startScore, levelIndex: r.levelIndex, ...(lv.featured ? { featured: lv.featured } : {}) }));
@@ -161,6 +175,54 @@ function startLevel(r: RunState): void {
   const first = r.levelIndex === 0 && takeFirstRun();
   menus.showIntro(r.levelIndex + 1, lv.name, introHint(lv.hint, first, st.mode), first ? 3200 : 1600);
   void teachBricks(world, levelsStarted);
+}
+
+/** Begins an Endless / Daily run (fresh or resumed): remembers the record to beat, then starts its wave. */
+function beginEndless(r: EndlessRun): void {
+  recordToBeat = bestFor(records, r.mode, r.day);
+  startWave(r);
+}
+
+/** One generated wave: lives and score carried in, ball speed set for the wave. */
+function startWave(r: EndlessRun): void {
+  endless = r;
+  endlessNext = null;
+  run = null;
+  inTest = false;
+  resetFor(mkWorld(generateWave(r.seed, r.wave), { lives: r.lives, score: r.score, levelIndex: r.wave, startSpeed: waveStartSpeed(r.wave) }));
+  renderer.levelLabel = `WAVE ${r.wave}`;
+  renderer.starGoals = null;
+  renderer.levelBase = r.score;
+  saveEndlessRun(r);
+  const first = r.wave === 1 && takeFirstRun();
+  const family = cap(waveFamily(r.seed, r.wave));
+  menus.showBanner(r.mode === 'daily' ? 'DAILY CHALLENGE' : 'ENDLESS', `Wave ${r.wave}`, introHint(family, first, st.mode), first ? 3200 : 1500);
+  void teachBricks(world, levelsStarted);
+}
+
+/** ENDLESS on the title: Endless / Daily / (Continue) / Back. */
+function showEndlessCard(): void {
+  const day = today();
+  const saved = resumableRun(loadEndlessRun(), day);
+  const go1 = (mode: EndlessMode): void => go(() => beginEndless(startEndless(mode, randomSeed(), day)));
+  const bestEndless = bestText(records.best);
+  const bestDaily = bestText(records.daily[day] ?? { wave: 0, score: 0 });
+  menus.card({
+    kicker: 'ENDLESS MODE',
+    title: 'How far can you get?',
+    ...(bestEndless ? { subtitle: `Best: ${bestEndless}` } : {}),
+    stats: [[`Daily ${day}`, bestDaily ? `Best ${bestDaily}` : 'Not played yet']],
+    buttons: [
+      ...(saved
+        ? [{ label: `Continue · ${saved.mode === 'daily' ? 'Daily ' : ''}Wave ${saved.wave}`, primary: true, onClick: () => go(() => beginEndless(saved)) }]
+        : []),
+      { label: 'Endless', primary: !saved, onClick: () => go1('endless') },
+      { label: 'Daily challenge', onClick: () => go1('daily') },
+      { label: 'Back', back: true, onClick: toTitle },
+    ],
+    onBack: toTitle,
+    autoMs: AUTO_MS,
+  });
 }
 
 /** First time a special brick type shows up in a level: one short callout at a time under the level intro. */
@@ -177,6 +239,7 @@ async function teachBricks(w: World, token: number): Promise<void> {
 
 function startTest(): void {
   run = null;
+  endless = null;
   inTest = true;
   resetFor(mkWorld(debugLevel));
   renderer.levelLabel = '';
@@ -238,6 +301,8 @@ function resumeAttract(): void {
   world = attract.world;
   renderer.loadLevel(world);
   snapshotBalls(world.balls, prev);
+  endless = null;
+  endlessNext = null;
   ended = false;
   outcome = null;
 }
@@ -276,13 +341,42 @@ const ui = createControlsUi(
       hazardPending = true;
     },
     onLevels: () => showLevelSelect(toTitle),
+    onEndless: () => showEndlessCard(),
     onPauseLevels: () => showLevelSelect(() => menus.close()),
   },
   nav,
 );
 
+function showEndlessOver(r: EndlessRun): void {
+  const day = today();
+  const reached: Best = { wave: r.wave, score: world.score };
+  const best = bestText(bestFor(records, r.mode, r.day));
+  menus.card({
+    kicker: r.mode === 'daily' ? `DAILY CHALLENGE · ${r.day ?? day}` : 'ENDLESS',
+    title: 'GAME OVER',
+    tone: 'lose',
+    tally: [
+      { key: 'bricks', label: 'Waves cleared', value: r.wave - 1 },
+      { key: 'total', label: 'Score', value: world.score },
+    ],
+    stats: best ? [['Best', best]] : [],
+    ...(isNewBest(recordToBeat, reached) ? { badge: 'NEW BEST!' } : {}),
+    tip: pickTip(st.mode, Math.random()),
+    buttons: [
+      { label: 'Play again', primary: true, onClick: () => go(() => beginEndless(playAgain(r, randomSeed(), day))) },
+      { label: 'Menu', back: true, onClick: toTitle },
+    ],
+    onBack: toTitle,
+    autoMs: AUTO_MS,
+  });
+}
+
 function showEndCard(): void {
   const won = world.status === 'won';
+  if (endless) {
+    showEndlessOver(endless);
+    return;
+  }
   if (inTest || !run) {
     menus.card({
       title: won ? 'STAGE CLEAR!' : 'GAME OVER',
@@ -384,7 +478,23 @@ function update(dt: number): void {
   if (!ended && (world.status === 'won' || world.status === 'gameover')) {
     ended = true;
     endAt = performance.now() + (world.status === 'won' ? 1400 : 900);
-    if (world.status === 'won' && run) {
+    if (endless) {
+      const r = endless;
+      if (world.status === 'won') {
+        // Wave cleared: lives and score carry; a short banner with the lives bonus, then the next wave.
+        endlessNext = nextWave(r, world.lives, world.score);
+        records = recordResult(records, r.mode, r.day, endlessNext.wave, world.score);
+        saveRecords(records);
+        saveEndlessRun(endlessNext);
+        const bonus = tallyRows(world.score - r.score, world.lives, CONFIG.winLifeBonus).find((t) => t.key === 'lives')?.value ?? 0;
+        endAt = performance.now() + (autoPlay ? 600 : 1300);
+        menus.showBanner(`WAVE ${r.wave} CLEARED`, bonus > 0 ? `+${fmt(bonus)}` : 'Nice!', `${CONFIG.winLifeBonus} × ${world.lives} ${world.lives === 1 ? 'life' : 'lives'}`, 1300);
+      } else {
+        records = recordResult(records, r.mode, r.day, r.wave, world.score);
+        saveRecords(records);
+        clearEndlessRun();
+      }
+    } else if (world.status === 'won' && run) {
       const lv = CAMPAIGN[run.levelIndex];
       outcome = winLevel(run, world.lives, world.score, lv.stars, CAMPAIGN.length);
       prevBest = progress.best[run.levelIndex];
@@ -395,7 +505,8 @@ function update(dt: number): void {
     } else if (world.status === 'gameover' && run) saveRun(retryLevel(run));
   }
   if (ended && performance.now() >= endAt) {
-    showEndCard();
+    if (endless && endlessNext && world.status === 'won') startWave(endlessNext);
+    else showEndCard();
     return;
   }
   snapshotBalls(world.balls, prev);

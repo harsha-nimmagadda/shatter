@@ -145,6 +145,19 @@ describe('serve and lives', () => {
     expect(w.speed).toBe(CONFIG.startSpeed);
   });
 
+  it('startSpeed option sets the initial speed and the speed a lost life resets to', () => {
+    expect(createWorld(LEVEL_1, { seed: 1 }).speed).toBe(CONFIG.startSpeed);
+    const w = createWorld(LEVEL_1, { seed: 1, startSpeed: 500 });
+    expect(w.speed).toBe(500);
+    w.status = 'playing';
+    w.bricks = [brick(99, 20, 300)];
+    w.balls = [{ x: 50, y: 980, vx: 0, vy: 100, r: CONFIG.ballR, stuck: false, stuckOffset: 0 }];
+    w.speed = 800;
+    step(w, NONE, DT);
+    expect(w.lives).toBe(2);
+    expect(w.speed).toBe(500);
+  });
+
   it('last life ends the game', () => {
     const w = setup({ x: 50, y: 980, vx: 0, vy: 100 });
     w.lives = 1;

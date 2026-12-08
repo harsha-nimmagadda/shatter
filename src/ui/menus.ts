@@ -149,9 +149,15 @@ export class Menus {
   }
 
   showIntro(num: number, name: string, hint: string, ms = 1600): void {
+    this.showBanner(`LEVEL ${num}`, name, hint, ms);
+  }
+
+  /** The intro text block with any kicker (Endless uses it for "WAVE 7" and "WAVE 6 CLEARED"). */
+  showBanner(kicker: string, name: string, hint: string, ms = 1600): void {
     this.dismissIntro();
     const d = el('div', 'ui-intro');
-    d.append(el('div', 'k', `LEVEL ${num}`), el('div', 'n', name), el('div', 'h', hint));
+    if (ms !== 1600) d.style.animationDuration = `${ms}ms`;
+    d.append(el('div', 'k', kicker), el('div', 'n', name), el('div', 'h', hint));
     d.setAttribute('role', 'status');
     this.introEl = d;
     this.root.appendChild(d);

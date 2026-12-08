@@ -99,7 +99,7 @@ export class Renderer {
   showHud = true;
   /** Top HUD band slots (pause | score | level | hearts | fullscreen), shared with the DOM buttons. */
   hud: HudLayout = DEFAULT_HUD;
-  /** HUD level label such as 'LV 4' (empty hides it). */
+  /** HUD level label such as 'LV 4' or 'WAVE 4' (empty hides it). */
   levelLabel = '';
   /** Catch callouts (name + effect) near the paddle; off = the old one-line name float. */
   tips = true;
@@ -111,6 +111,7 @@ export class Renderer {
   private goals: readonly [number, number] | null = null;
   private labelSrc = '';
   private levelNumText = '';
+  private levelWord = 'LEVEL';
   private readonly coKey = ['', ''];
   private readonly coAge = new Float32Array(2).fill(-1);
   private readonly coX = new Float32Array(2);
@@ -1027,7 +1028,8 @@ export class Renderer {
     const top = this.hud.bottom + 10 * k;
     if (this.levelLabel !== this.labelSrc) {
       this.labelSrc = this.levelLabel;
-      this.levelNumText = this.levelLabel.replace(/^LV\s*/, '');
+      this.levelNumText = this.levelLabel.replace(/^(LV|WAVE)\s*/, '');
+      this.levelWord = this.levelLabel.startsWith('WAVE') ? 'WAVE' : 'LEVEL';
     }
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
@@ -1048,7 +1050,7 @@ export class Renderer {
     if (this.levelNumText) {
       ctx.font = font(13, false);
       ctx.fillStyle = C.yellow;
-      ctx.fillText('LEVEL', 0, 86);
+      ctx.fillText(this.levelWord, 0, 86);
       ctx.font = font(34);
       ctx.shadowColor = C.yellow;
       ctx.shadowBlur = 0;

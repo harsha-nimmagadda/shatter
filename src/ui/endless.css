@@ -1,0 +1,4 @@
+/* Endless / Daily mode: the wave-cleared banner reuses .ui-intro; the title's ENDLESS button reuses .ui-btn.mid. */
+.ui-cardov .ui-card-sub {
+  letter-spacing: 0.04em;
+}

@@ -1,11 +1,10 @@
-import { CONFIG as C } from './config';
 import { applyPaddleWidth } from './paddle';
 import { newStuckBall, type World } from './state';
 
 /** Costs a life: clears drops, bolts, timed effects, combo, clip streak and the net; serves again or ends the game. */
 export function loseLife(w: World): void {
   w.lives -= 1;
-  w.speed = C.startSpeed;
+  w.speed = w.startSpeed;
   w.drops = [];
   w.bolts = [];
   w.effects = {};

@@ -109,3 +109,34 @@ Two original chiptune loops (Music on/off + volume settings); break sounds climb
 - **Tilt**: gravity-vector steering (`src/input/gravity.ts`), independent of screen axes: signed angle about a steering axis, relative to a neutral. Three styles (Settings > CONTROLS): **Auto** (axis from the screen angle, neutral taken at each serve), **Calibrated** (3-step wizard: neutral held 0.4 s with a few degrees of wobble allowed, then "swing fully LEFT" and "swing fully RIGHT": the peak of each swing is captured when the phone turns back, no holding), and **Adaptive - experimental** (`src/input/adaptive.ts`: a ~3 s "swing your phone left and right" quick start finds the axis by PCA of the swing, neutral = mean gravity, per-side ranges = 90th percentile of |angle| clamped 8-35 deg; the LEFT cue fixes the sign. During play only: neutral follows the recent mean angle (~10 s, frozen while the smoothed angle is beyond 50% of the range, i.e. held at a wall), ranges track the rolling 20 s 90th percentile at <= 3 deg/s, the axis re-estimates from a rolling 10 s high-passed PCA and a clearly different axis re-seeds quickly after a posture change; a screen rotation re-runs the quick start at the next serve).
 - **Anti-jitter** (all tilt styles, `src/input/filter.ts`): the steering angle goes through a One Euro filter (Steadiness setting Low/Medium/High = min cutoff 1.2/0.6/0.3 Hz, beta 0.03/0.02/0.012 per deg/s, derivative cutoff 1 Hz; Medium default) and a rest gate with hysteresis (leaves rest beyond 1.3 deg, returns inside 1 deg) so a still hand keeps the paddle still while fast tilts stay responsive.
 - **Pause**: RESUME + tile grid (2x2 portrait, 4x1 landscape) with an in-card quit confirm. Settings: sticky header with CONTROLS / SOUND / GRAPHICS tabs and a sticky DONE footer.
+
+## Endless mode (v1.3, 2026-12-08)
+- Waves of generated layouts. Clearing a wave shows "WAVE n" and starts the next; lives and score carry; ball speed restarts
+  each wave at `420 + 8·(wave−1)` capped at 580 (then the normal +1.2%/brick ramp, max 900).
+- Generator: `generateWave(seed, wave)` in `src/engine/generator.ts` (pure, deterministic). Picks a symmetric pattern
+  family (picture-like shapes, stripes, diamonds, arches, checkers, frames…) and fills it. Difficulty by wave:
+  rows 5→10, HP mix shifts from 1s toward 2s/3s, special bricks unlock: bombs wave 2, sliding tabs 3, clips 4 (only as
+  short walls/caps, gates ≥ 2 cells, never sealing), invisible ink 6, re-sketching 8; specials capped per wave. Every
+  layout must pass `validateLevel`; the generator retries (bounded) until it does. Counting hits per wave ~40–110.
+- Two ways to play: **Endless** (random seed) and **Daily** (seed = UTC date, same waves for everyone that day).
+- Saved locally: best wave and best score for Endless, and per-day best for Daily.
+- Difficulty is tuned with the simulator: Casual bot median ≈ wave 8, Novice ≈ wave 4.
+
+## Co-op (v1.3, 2026-12-08)
+- Two players clear one shared brick field. Each player has their own paddle, ball(s), capsules, power-ups and lives;
+  the partner's paddle and balls are drawn as translucent "ghosts" and never collide with yours.
+- Online through PeerJS (code reused from TriLine `src/net`): host creates a room → 6-letter code + `#join=CODE` share
+  link; guest joins. Also a **bot partner** (the sim autopilot) so co-op can be played and tested alone.
+- Sync model (host authoritative for bricks only):
+  - Each device simulates its own World (own paddle/balls/drops/effects) against its local copy of the bricks.
+  - A local brick hit is applied optimistically and sent as `{t:'hit', id, dmg, cause}`; the host applies hits from both
+    players to the authoritative bricks and broadcasts `{t:'bricks', changes:[{id,hp}|{id,gone}], blasts, regens}`;
+    clients reconcile (an already-gone brick ignores later hits). Moving-brick positions are corrected from the host
+    at 5 Hz. Capsules spawn only on the device of the player who broke the brick.
+  - Ghost state `{t:'ghost', paddleX, paddleW, balls:[x,y], effects}` at 20 Hz, rendered ~100 ms behind with
+    interpolation.
+- Lives: separate. A player with no lives spectates; their partner breaking 12 bricks revives them with 1 life. The
+  level is cleared when the shared field is clear; it is lost only when both players are out.
+- Score: team total (shown), plus each player's share on the result card. Co-op levels: any unlocked campaign level
+  or endless waves (host chooses).
+- Disconnect: the remaining player continues solo; reconnect window 60 s (from TriLine).

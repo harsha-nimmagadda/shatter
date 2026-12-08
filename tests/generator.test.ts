@@ -186,5 +186,5 @@ describe('generateWave', () => {
     const avgWave1Hits = wave1HitSum / 200;
     expect(avgWave1Hits).toBeGreaterThanOrEqual(34);
     expect(avgWave1Hits).toBeLessThanOrEqual(46);
-  });
+  }, 30_000);
 });

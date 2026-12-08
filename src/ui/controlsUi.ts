@@ -20,6 +20,11 @@ export interface UiHooks {
   onLevels(): void;
   /** ENDLESS on the title. */
   onEndless?(): void;
+  /** CO-OP on the title. */
+  onCoop?(): void;
+  /** The player's co-op name (Settings > ABOUT). */
+  getName?(): string;
+  setName?(name: string): void;
   /** LEVELS on the pause overlay. */
   onPauseLevels(): void;
   /** The pause menu was closed by the player (not by quitting): play continues. */
@@ -53,6 +58,12 @@ export interface ControlsUi {
   setExternalModal(open: boolean): void;
   /** Place the pause / fullscreen HUD buttons from the shared HUD band layout (call when the View transform changes). */
   layoutHud(layout: HudLayout): void;
+  /** Leaves the title like a button press would (first-run setup included), then runs `act` (opens the co-op lobby for a #join link). */
+  begin(act: () => void): void;
+  /** True while the pause overlay itself is showing (not settings, menus or the title). */
+  pauseOpen(): boolean;
+  /** Co-op game running: the pause tile for LEVELS is hidden and QUIT says "Leave co-op?". */
+  setCoop(on: boolean): void;
   /** Re-evaluate the title's INSTALL APP button and the iOS hint (call when the title shows or install state changes). */
   refreshTitle(): void;
 }
@@ -138,6 +149,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   startBtn.dataset.primary = '1';
   const levelsBtn = el('button', 'ui-btn mid', 'LEVELS');
   const endlessBtn = el('button', 'ui-btn mid', 'ENDLESS');
+  const coopBtn = el('button', 'ui-btn mid', 'CO-OP');
   const tip = el('p', 'ui-tip', 'Catch the falling power-ups. Red spiky ones are trouble!');
   const settingsBtn = el('button', 'ui-btn small', 'SETTINGS');
   const titleFs = el('button', 'ui-btn ui-icon-btn');
@@ -165,7 +177,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
     iosNote.hidden = true;
     nav?.focusInitial(start);
   });
-  start.append(logo, tag, startBtn, levelsBtn, endlessBtn, titleRow, installBtn, iosNote, tip);
+  start.append(logo, tag, startBtn, levelsBtn, endlessBtn, coopBtn, titleRow, installBtn, iosNote, tip);
   // First launch on a touch device: ask how to steer. Resolves with the picked mode (saved).
   const askControls = (): Promise<void> =>
     new Promise((resolve) => {
@@ -211,6 +223,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
     startBtn.disabled = true;
     levelsBtn.disabled = true;
     endlessBtn.disabled = true;
+    coopBtn.disabled = true;
     let hint = '';
     if (!started) {
       sound?.unlock();
@@ -234,6 +247,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
     startBtn.disabled = false;
     levelsBtn.disabled = false;
     endlessBtn.disabled = false;
+    coopBtn.disabled = false;
     syncHud();
     controls.clearFire();
     if (hint) showHint(hint);
@@ -242,6 +256,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   startBtn.addEventListener('click', () => void choose(hooks?.onPlay));
   levelsBtn.addEventListener('click', () => void choose(hooks?.onLevels));
   endlessBtn.addEventListener('click', () => void choose(hooks?.onEndless));
+  coopBtn.addEventListener('click', () => void choose(hooks?.onCoop));
   root.appendChild(start);
   void enter(start);
   nav?.register(start);
@@ -317,8 +332,9 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   };
   const pauseSettings = tile('SETTINGS', SETTINGS_ICON);
   pgrid.append(pauseSettings);
+  let pauseLevels: HTMLButtonElement | null = null;
   if (hooks) {
-    const pauseLevels = tile('LEVELS', LEVELS_ICON);
+    pauseLevels = tile('LEVELS', LEVELS_ICON);
     pauseLevels.addEventListener('click', () => hooks.onPauseLevels());
     pgrid.append(pauseLevels);
   }
@@ -611,6 +627,25 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
   const credits = el('p', 'ui-about-p', 'Design & development: Harsha Nimmagadda, with Claude.');
   const gen = el('p', 'ui-about-p', 'All art and sound are generated in code.');
   const tipsRow = toggle('In-game tips', () => s.tips, (v) => (s.tips = v));
+  const nameRow = el('div', 'ui-row inline');
+  const nameInput = el('input', 'ui-name-input');
+  nameInput.type = 'text';
+  nameInput.maxLength = 20;
+  nameInput.placeholder = 'Player';
+  nameInput.autocomplete = 'off';
+  nameInput.spellcheck = false;
+  nameInput.setAttribute('aria-label', 'Co-op name');
+  nameInput.value = hooks?.getName?.() ?? '';
+  nameInput.addEventListener('change', () => hooks?.setName?.(nameInput.value));
+  nameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === ' ') e.stopPropagation();
+    else if (e.key === 'Enter') {
+      e.stopPropagation();
+      nameInput.blur();
+    }
+  });
+  nameRow.append(el('span', undefined, 'Co-op name'), nameInput);
+  nameRow.hidden = !hooks?.setName;
   const aboutInstall = el('div', 'ui-row');
   aboutInstall.hidden = true;
   const aboutInstallBtn = el('button', 'ui-btn', 'INSTALL APP');
@@ -674,7 +709,7 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
     resetBtn.focus({ preventScroll: true });
   });
   resetRow.append(resetBtn);
-  about.append(aboutHead, credits, gen, key, tipsRow, aboutInstall, resetRow, resetBox, resetMsg);
+  about.append(aboutHead, credits, gen, key, tipsRow, nameRow, aboutInstall, resetRow, resetBox, resetMsg);
   hooks?.install?.onChange(refreshTitle);
   refreshTitle();
 
@@ -896,6 +931,13 @@ export function createControlsUi(root: HTMLElement, controls: Controls, sound?: 
       syncHud();
     },
     refreshTitle,
+    begin: (act) => void choose(act),
+    pauseOpen: () => pauseShown,
+    setCoop: (on) => {
+      if (pauseLevels) pauseLevels.hidden = on;
+      cQ.textContent = on ? 'Leave co-op?' : 'Quit to title?';
+      cSub.textContent = on ? 'Your partner carries on without you.' : 'Progress in this level is lost.';
+    },
     layoutHud: (l) => {
       root.style.setProperty('--hud-v', `${l.v}px`);
       placeHud(hudPause, l.pause, l.touch);

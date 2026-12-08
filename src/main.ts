@@ -37,6 +37,14 @@ import { removeStore } from './ui/storage';
 import { WakeLock, shouldHoldWakeLock } from './game/wakeLock';
 import { SoundManager } from './audio/sound';
 import { panFromX, soundsForEvents } from './audio/events';
+import { openCoopLobby, type CoopChoice, type CoopLobbyHandle } from './ui/lobby';
+import { codeFromHash, type CoopLink } from './net';
+import { BotPartner } from './coop/bot';
+import { CoopSession, REVIVE_BREAKS } from './coop/session';
+import { coopLabel, coopWorld } from './coop/levels';
+import { cleanName, loadName, saveName } from './game/playerName';
+import { notice } from './ui/toast';
+import type { CoopView } from './render/renderer';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d');
@@ -125,6 +133,23 @@ const menus = new Menus(uiRoot, nav, () => controls.clearFire(), fx, {
   },
 });
 const countdown = new Countdown();
+// ---- Co-op ----
+interface CoopGame {
+  role: 'host' | 'guest';
+  link: CoopLink;
+  session: CoopSession;
+  bot: BotPartner | null;
+  choice: CoopChoice;
+  wave: number;
+  /** Pause state last announced to (or received from) the partner. */
+  announcedPaused: boolean;
+  /** The result card / next-wave timer belongs to this level token. */
+  token: number;
+}
+let coop: CoopGame | null = null;
+let coopToken = 0;
+let lobby: CoopLobbyHandle | null = null;
+let linkBanner: HTMLElement | null = null;
 const countView = new CountdownView(uiRoot);
 let shownCount = 0;
 /** Screen jump with the neon wipe: the switch runs while the screen is covered (instant for the autopilot). */
@@ -305,6 +330,7 @@ function resumeAttract(): void {
   endlessNext = null;
   ended = false;
   outcome = null;
+  if (coop) endCoop();
 }
 
 const ui = createControlsUi(
@@ -342,6 +368,9 @@ const ui = createControlsUi(
     },
     onLevels: () => showLevelSelect(toTitle),
     onEndless: () => showEndlessCard(),
+    onCoop: openCoop,
+    getName: loadName,
+    setName: (n) => saveName(cleanName(n)),
     onPauseLevels: () => showLevelSelect(() => menus.close()),
   },
   nav,
@@ -437,6 +466,281 @@ function showEndCard(): void {
   });
 }
 
+// ---- Co-op flow ----
+const coopOpts = (carry?: { lives: number; score: number }): { lives?: number; score?: number; forcedPower?: PowerType; dropChance?: number } => ({
+  ...(carry ?? {}),
+  ...(forcedPower ? { forcedPower } : {}),
+  ...(dropChance !== undefined ? { dropChance } : {}),
+});
+
+function showLinkBanner(text: string, ms = 0): void {
+  if (!linkBanner) {
+    linkBanner = document.createElement('div');
+    linkBanner.className = 'coop-banner';
+    linkBanner.setAttribute('role', 'status');
+    uiRoot.appendChild(linkBanner);
+  }
+  linkBanner.textContent = text;
+  linkBanner.hidden = !text;
+  if (ms > 0) {
+    const el = linkBanner;
+    window.setTimeout(() => {
+      if (el.textContent === text) el.hidden = true;
+    }, ms);
+  }
+}
+
+/** Opens the co-op lobby (title CO-OP button, or straight into joining for a #join=CODE link). */
+function openCoop(): void {
+  lobby?.close(true);
+  lobby = openCoopLobby(uiRoot, nav, {
+    unlockedLevels: progress.unlocked + 1,
+    playerName: loadName(),
+    onStart: (s) => {
+      lobby = null;
+      startCoop(s.role, s.link, s.choice, null);
+    },
+    onBot: () => {
+      lobby = null;
+      showBotCard();
+    },
+    onBack: () => {
+      lobby = null;
+      toTitle();
+    },
+  });
+}
+
+/** After PLAY WITH BOT PARTNER: pick what to play. */
+function showBotCard(): void {
+  menus.card({
+    kicker: 'CO-OP WITH BOT',
+    title: 'What to play?',
+    buttons: [
+      { label: 'Campaign level', primary: true, onClick: () => menus.showLevelSelect(progress, { onPick: (i) => go(() => startBotCoop({ kind: 'campaign', level: i + 1 })), onBack: showBotCard }) },
+      { label: 'Endless waves', onClick: () => go(() => startBotCoop({ kind: 'endless', seed: randomSeed() })) },
+      { label: 'Back', back: true, onClick: openCoop },
+    ],
+    onBack: openCoop,
+  });
+}
+
+function startBotCoop(choice: CoopChoice): void {
+  const bot = new BotPartner({
+    makeWorld: (wave, carry) => coopWorld(choice, wave, { ...coopOpts(carry), seed: randomSeed() }),
+    seed: randomSeed(),
+    skill: 'casual',
+    name: 'Bot',
+    hostName: loadName(),
+  });
+  startCoop('host', bot.link, choice, bot);
+}
+
+function startCoop(role: 'host' | 'guest', link: CoopLink, choice: CoopChoice, bot: BotPartner | null): void {
+  endCoop();
+  const world0 = coopWorld(choice, 1, coopOpts());
+  const token = ++coopToken;
+  const g: CoopGame = { role, link, bot, choice, wave: 1, announcedPaused: false, token, session: null as unknown as CoopSession };
+  g.session = new CoopSession({
+    role,
+    link,
+    world: world0,
+    partnerName: link.partner?.name ?? 'Partner',
+    hooks: {
+      cleared: () => onCoopCleared(g),
+      lost: () => onCoopLost(g),
+      wave: (n) => {
+        if (coop === g) coopBegin(g, g.choice, n, { lives: Math.max(1, world.lives), score: world.score });
+      },
+      again: (c) => {
+        if (coop === g) coopBegin(g, c, 1);
+      },
+      pause: () => {
+        if (coop !== g) return;
+        g.announcedPaused = true;
+        ui.autoPause();
+      },
+      resume: () => {
+        if (coop !== g) return;
+        g.announcedPaused = false;
+        if (ui.pauseOpen()) {
+          ui.closePause();
+          if (inGame && needsCountdown(world.status) && !menus.introActive()) countdown.start();
+        }
+      },
+      revived: () => {
+        notice(uiRoot, 'Your partner revived you!');
+        sound.play('goldstar');
+      },
+      link: (s) => {
+        if (coop !== g) return;
+        if (s === 'reconnecting') showLinkBanner('PARTNER RECONNECTING…');
+        else if (s === 'connected') showLinkBanner('PARTNER BACK', 1800);
+        else if (s === 'solo') showLinkBanner('PARTNER LEFT · PLAYING SOLO', 4000);
+      },
+    },
+  });
+  coop = g;
+  ui.setCoop(true);
+  coopBegin(g, choice, 1);
+}
+
+/** (Re)starts a co-op level or wave on this device; the partner does the same through the same messages. */
+function coopBegin(g: CoopGame, choice: CoopChoice, wave: number, carry?: { lives: number; score: number }): void {
+  g.choice = choice;
+  g.wave = wave;
+  g.token = ++coopToken;
+  run = null;
+  endless = null;
+  endlessNext = null;
+  inTest = false;
+  const w = coopWorld(choice, wave, coopOpts(carry));
+  resetFor(w);
+  g.session.setWorld(w);
+  g.announcedPaused = false;
+  renderer.levelLabel = coopLabel(choice, wave);
+  renderer.starGoals = null;
+  renderer.levelBase = carry?.score ?? 0;
+  if (choice.kind === 'campaign') {
+    const lv = CAMPAIGN[choice.level - 1];
+    menus.showIntro(choice.level, lv.name, 'CO-OP · share the bricks', 1600);
+  } else {
+    menus.showBanner('CO-OP ENDLESS', `Wave ${wave}`, cap(waveFamily(choice.seed, wave)), 1500);
+  }
+  void teachBricks(world, levelsStarted);
+}
+
+function endCoop(): void {
+  const g = coop;
+  coop = null;
+  coopToken++;
+  if (g) {
+    g.session.dispose();
+    g.bot?.dispose();
+    g.link.close();
+  }
+  renderer.coop = null;
+  ui.setCoop(false);
+  showLinkBanner('');
+}
+
+function leaveCoop(): void {
+  go(() => {
+    endCoop();
+    toTitle();
+  });
+}
+
+function onCoopCleared(g: CoopGame): void {
+  const token = g.token;
+  const delay = world.status === 'won' ? 1300 : 700;
+  if (g.choice.kind === 'endless') {
+    // Wave cleared: banner, then the host starts the next wave on both devices.
+    window.setTimeout(() => {
+      if (coop !== g || g.token !== token) return;
+      const bonus = world.lives * CONFIG.winLifeBonus;
+      menus.showBanner(`WAVE ${g.wave} CLEARED`, bonus > 0 ? `+${fmt(bonus)}` : 'Nice!', 'Teamwork', 1300);
+      window.setTimeout(() => {
+        if (coop !== g || g.token !== token) return;
+        const next = g.wave + 1;
+        const carry = { lives: Math.max(1, world.lives), score: world.score };
+        if (g.role === 'host') {
+          g.session.sendWave(next);
+          coopBegin(g, g.choice, next, carry);
+        } else if (g.session.partnerGone) coopBegin(g, g.choice, next, carry);
+        // guest otherwise waits for the host's {t:'wave'}
+      }, 1400);
+    }, delay);
+    return;
+  }
+  window.setTimeout(() => {
+    if (coop === g && g.token === token) showCoopCard(g, true);
+  }, delay);
+}
+
+function onCoopLost(g: CoopGame): void {
+  const token = g.token;
+  window.setTimeout(() => {
+    if (coop === g && g.token === token) showCoopCard(g, false);
+  }, 900);
+}
+
+/** Co-op result: CLEARED / OUT OF LIVES, team score and each player's share; the host picks what is next. */
+function showCoopCard(g: CoopGame, cleared: boolean): void {
+  const s = g.session;
+  const mine = world.score;
+  const theirs = s.partnerScore;
+  const me = loadName();
+  const solo = s.partnerGone;
+  const c = g.choice;
+  const label = c.kind === 'campaign' ? `CO-OP · LEVEL ${c.level}` : `CO-OP ENDLESS · WAVE ${g.wave}`;
+  const sub = c.kind === 'campaign' ? CAMPAIGN[c.level - 1].name : `${g.wave - (cleared ? 0 : 1)} waves cleared`;
+  const again = (choice: CoopChoice): void => {
+    if (g.bot) {
+      go(() => startBotCoop(choice));
+      return;
+    }
+    s.sendAgain(choice);
+    go(() => coopBegin(g, choice, 1));
+  };
+  const buttons = [];
+  if (g.role === 'host') {
+    if (c.kind === 'campaign') {
+      buttons.push({ label: 'Play again', primary: true, onClick: () => again(c) });
+      if (cleared && c.level < CAMPAIGN.length) buttons.push({ label: 'Next level', onClick: () => again({ kind: 'campaign', level: c.level + 1 }) });
+    } else buttons.push({ label: 'New run', primary: true, onClick: () => again({ kind: 'endless', seed: randomSeed() }) });
+  }
+  buttons.push({ label: 'Leave', back: true, ...(g.role === 'guest' ? { primary: true } : {}), onClick: leaveCoop });
+  menus.card({
+    kicker: label,
+    title: cleared ? 'CLEARED!' : 'OUT OF LIVES',
+    subtitle: g.role === 'guest' && !solo ? `${sub} · host picks what is next` : sub,
+    tone: cleared ? 'win' : 'lose',
+    stats: [
+      ['Team score', fmt(mine + theirs), true],
+      [me, fmt(mine)],
+      [solo ? `${s.partnerName} (left)` : s.partnerName, fmt(theirs)],
+    ],
+    ...(cleared ? {} : { tip: pickTip(st.mode, Math.random()) }),
+    buttons,
+    onBack: leaveCoop,
+  });
+}
+
+/** The renderer's view of the partner for this frame. */
+function coopViewFor(g: CoopGame): CoopView | null {
+  const s = g.session;
+  if (s.partnerGone) return null;
+  const spectating = world.status === 'gameover' && s.outcome === 'playing';
+  const ghost = s.ghost();
+  return {
+    name: s.partnerName,
+    lives: s.partnerOut ? 0 : s.partnerLives,
+    score: s.partnerScore,
+    rtt: g.bot ? undefined : g.link.rtt,
+    bot: g.bot !== null,
+    ghost: ghost ? { x: ghost.x, w: ghost.w, balls: ghost.balls } : null,
+    spectating,
+    revive: spectating ? { have: s.partnerBreaks, need: REVIVE_BREAKS } : s.partnerOut ? { have: s.breaks, need: REVIVE_BREAKS } : null,
+  };
+}
+
+/** Once per rendered frame: advance the bot, sync bricks / ghosts with the partner, share pause. */
+function coopTick(frameDt: number, events: readonly GameEvent[]): void {
+  const g = coop;
+  if (!g) return;
+  const running = inGame && ui.started() && !ui.paused() && !countdown.active && !menus.introActive();
+  g.bot?.update(frameDt, running);
+  g.session.frame(events);
+  const po = ui.pauseOpen();
+  if (po !== g.announcedPaused) {
+    g.announcedPaused = po;
+    if (po) g.session.sendPause();
+    else g.session.sendResume();
+  }
+  renderer.coop = coopViewFor(g);
+}
+
 let introWas = false;
 let reduceSynced = st.reduceMotion;
 let fxSynced = st.reducedFx;
@@ -475,7 +779,7 @@ function update(dt: number): void {
     menus.dismissIntro();
     inp.fire = false;
   }
-  if (!ended && (world.status === 'won' || world.status === 'gameover')) {
+  if (!coop && !ended && (world.status === 'won' || world.status === 'gameover')) {
     ended = true;
     endAt = performance.now() + (world.status === 'won' ? 1400 : 900);
     if (endless) {
@@ -504,7 +808,7 @@ function update(dt: number): void {
       else clearRun();
     } else if (world.status === 'gameover' && run) saveRun(retryLevel(run));
   }
-  if (ended && performance.now() >= endAt) {
+  if (!coop && ended && performance.now() >= endAt) {
     if (endless && endlessNext && world.status === 'won') startWave(endlessNext);
     else showEndCard();
     return;
@@ -583,7 +887,7 @@ function render(alpha: number): void {
   if (nav.takeBackFlag()) {
     /* Escape already went back in a menu */
   } else if (pausePressed) ui.togglePause();
-  ui.setExternalModal(menus.open());
+  ui.setExternalModal(menus.open() || lobby !== null);
   if (inGame && ui.titleShown()) resumeAttract(); // quit to title: the demo takes over again
   if (ui.paused()) controls.clearFire();
   if (countdown.active && (ui.paused() || !inGame)) countdown.cancel();
@@ -638,8 +942,9 @@ function render(alpha: number): void {
       sound.play(s.id, { pan: panFromX(s.x, world.width), ...(s.volume !== undefined ? { volume: s.volume } : {}), ...(s.pitch !== undefined ? { pitch: s.pitch } : {}) });
     }
     for (const e of events) if (e.type === 'won' || e.type === 'gameover') sound.duckMusic(true);
-    haptics(events);
+    haptics(events.filter((e) => !e.remote));
   }
+  if (coop) coopTick(frameDt, events);
   renderer.onEvents(events, world);
   const t0 = performance.now();
   renderer.draw(c, world, prev, alpha, now / 1000);
@@ -649,6 +954,8 @@ function render(alpha: number): void {
 
 if (params.has('fps')) (window as unknown as { __shatter?: unknown }).__shatter = { renderer, controls, get world() { return world; } };
 new Loop(update, render).start();
+// An invite link (#join=CODE) opens the co-op lobby straight into joining, after the title.
+if (codeFromHash(location.hash)) ui.begin(openCoop);
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js').catch(() => {

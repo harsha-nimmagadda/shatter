@@ -87,6 +87,8 @@ export interface GameEvent {
   power?: PowerType | EffectName;
   /** 'combo': the new multiplier. */
   value?: number;
+  /** Co-op: produced by a brick change applied from the partner (render / sound only, never scored or counted). */
+  remote?: boolean;
 }
 
 export interface World {

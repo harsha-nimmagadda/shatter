@@ -74,6 +74,22 @@ const enum Ns {
   Callout,
 }
 
+/** What the renderer needs to draw the co-op partner (set by main each frame; null outside co-op). */
+export interface CoopView {
+  name: string;
+  lives: number;
+  score: number;
+  /** Round-trip ms, undefined = unknown (the bot has none). */
+  rtt: number | undefined;
+  bot: boolean;
+  /** The partner's paddle / balls, already interpolated; null = hidden. */
+  ghost: { x: number; w: number; balls: readonly (readonly [number, number])[] } | null;
+  /** This player is out of lives and waits to be revived. */
+  spectating: boolean;
+  /** The partner is out: how many of the bricks that revive them were broken so far (and how many are needed). */
+  revive: { have: number; need: number } | null;
+}
+
 interface BrickInfo {
   hue: string;
   w: number;
@@ -101,6 +117,8 @@ export class Renderer {
   hud: HudLayout = DEFAULT_HUD;
   /** HUD level label such as 'LV 4' or 'WAVE 4' (empty hides it). */
   levelLabel = '';
+  /** Co-op partner overlay (ghost paddle and balls, partner HUD, spectator sign); null in solo play. */
+  coop: CoopView | null = null;
   /** Catch callouts (name + effect) near the paddle; off = the old one-line name float. */
   tips = true;
   /** Reduce motion: callouts neither pop nor rise. */
@@ -481,9 +499,10 @@ export class Renderer {
     this.drawBricks(ctx, world, time);
     this.drawBlastFlash(ctx, world, time);
     this.drawNet(ctx, world, time);
-    this.drawPaddle(ctx, world, dt, time);
+    if (!this.coop?.spectating) this.drawPaddle(ctx, world, dt, time);
     this.drawBolts(ctx, world);
     this.drawBalls(ctx, world, prev, alpha, time, dt);
+    if (this.coop) this.drawPartner(ctx, world, this.coop);
     this.drawDrops(ctx, world, time);
     this.fx.drawErasers(ctx, this.eraserSpark);
     this.fx.drawFlyers(ctx);
@@ -495,6 +514,7 @@ export class Renderer {
 
     if (!this.lite) this.fx.drawSpeed(ctx, time);
     if (this.showHud) this.drawHud(ctx, world, time, dt);
+    if (this.showHud && this.coop) this.drawPartnerHud(ctx, this.coop);
     this.drawStatus(ctx, world, time, dt);
     if (this.flashT > 0) {
       ctx.globalCompositeOperation = 'lighter';
@@ -1301,9 +1321,94 @@ export class Renderer {
     return this.cache.get(k) ?? this.cache.build(k, w, h, 16, (g, dpx) => renderSign(g, title, sub, w, h, dpx, color, px));
   }
 
+  /** The partner's paddle and balls: translucent pink ghosts that never touch anything of yours. */
+  private drawPartner(ctx: CanvasRenderingContext2D, world: World, v: CoopView): void {
+    const g = v.ghost;
+    if (!g) return;
+    const p = world.paddle;
+    const glow = this.glowDot(C.pink);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.28;
+    ctx.drawImage(glow.canvas, g.x - g.w / 2 - 8, p.y - 2, g.w + 16, p.h + 14);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 0.34;
+    ctx.fillStyle = C.pink;
+    roundRect(ctx, g.x - g.w / 2, p.y, g.w, p.h, 7);
+    ctx.fill();
+    ctx.globalAlpha = 0.75;
+    ctx.strokeStyle = C.pink;
+    ctx.lineWidth = 2;
+    roundRect(ctx, g.x - g.w / 2, p.y, g.w, p.h, 7);
+    ctx.stroke();
+    for (const [bx, by] of g.balls) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.4;
+      const hs = CONFIG.ballR * 3;
+      ctx.drawImage(glow.canvas, bx - hs, by - hs, hs * 2, hs * 2);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = C.white;
+      ctx.beginPath();
+      ctx.arc(bx, by, CONFIG.ballR * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = C.pink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Partner name, hearts and connection quality, just under the top band. */
+  private drawPartnerHud(ctx: CanvasRenderingContext2D, v: CoopView): void {
+    const y = CONFIG.topWall + 14;
+    const ping = v.bot ? C.cyan : v.rtt === undefined ? C.chrome : v.rtt < 90 ? C.green : v.rtt < 180 ? C.yellow : C.red;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'right';
+    const right = W - 14;
+    ctx.fillStyle = ping;
+    ctx.beginPath();
+    ctx.arc(right - 5, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = font(15);
+    ctx.fillStyle = C.pink;
+    const hearts = v.lives <= 0 ? '—' : v.lives <= 5 ? '♥'.repeat(v.lives) : `♥×${v.lives}`;
+    ctx.fillText(hearts, right - 18, y + 1);
+    const hw = ctx.measureText(hearts).width;
+    ctx.font = font(13);
+    ctx.fillStyle = C.white;
+    ctx.globalAlpha = 0.85;
+    ctx.fillText(v.name.toUpperCase(), right - 28 - hw, y + 1);
+    ctx.globalAlpha = 1;
+    if (v.revive && !v.spectating) {
+      ctx.font = font(12);
+      ctx.fillStyle = C.yellow;
+      ctx.fillText(`REVIVE ${v.name.toUpperCase()}  ${v.revive.have}/${v.revive.need}`, right, y + 20);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  private drawSpectator(ctx: CanvasRenderingContext2D, v: CoopView, time: number): void {
+    ctx.fillStyle = 'rgba(5,1,15,0.38)';
+    ctx.fillRect(0, CONFIG.topWall, W, H - CONFIG.topWall);
+    const s = this.signSprite('WAITING FOR REVIVE', 'Your partner can bring you back', C.pink, 40);
+    s.drawCentered(ctx, W / 2, H / 2 - 20 + Math.sin(time * 3) * 4);
+    if (v.revive) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = font(22);
+      ctx.fillStyle = C.yellow;
+      ctx.fillText(`${v.revive.have} / ${v.revive.need} bricks`, W / 2, H / 2 + 56);
+      ctx.textAlign = 'left';
+    }
+  }
+
   private drawStatus(ctx: CanvasRenderingContext2D, world: World, time: number, dt: number): void {
     const st = world.status;
     if (st === 'playing' || !this.showStatus) return;
+    if (st === 'gameover' && this.coop) {
+      this.drawSpectator(ctx, this.coop, time);
+      return;
+    }
     if (st === 'serve') {
       const s = this.signSprite('TAP TO LAUNCH', '', C.cyan, 34);
       ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(time * 2.6));

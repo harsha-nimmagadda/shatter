@@ -2207,3 +2207,40 @@ html[data-motion='off'] .ui-tile:active {
     animation: none;
   }
 }
+
+/* ---- Co-op ---- */
+.ui-name-input {
+  box-sizing: border-box;
+  width: 9.5em;
+  min-height: 38px;
+  padding: 4px 10px;
+  font: italic 800 16px/1.1 var(--font);
+  color: var(--white);
+  background: rgba(5, 1, 15, 0.72);
+  border: 2px solid var(--cyan);
+  border-radius: 10px;
+  outline: none;
+  user-select: text;
+}
+.ui-name-input:focus {
+  border-color: var(--pink);
+}
+.coop-banner {
+  position: fixed;
+  left: 50%;
+  top: 14%;
+  transform: translateX(-50%);
+  z-index: 40;
+  padding: 6px 14px;
+  font: italic 800 14px/1.2 var(--font);
+  letter-spacing: 0.08em;
+  color: var(--white);
+  background: rgba(5, 1, 15, 0.82);
+  border: 1.5px solid var(--yellow);
+  border-radius: 999px;
+  box-shadow: 0 0 14px rgba(255, 224, 51, 0.4);
+  pointer-events: none;
+}
+.coop-banner[hidden] {
+  display: none;
+}

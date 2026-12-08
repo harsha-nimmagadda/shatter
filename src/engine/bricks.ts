@@ -136,7 +136,7 @@ export function clipHit(w: World, k: Brick): void {
   for (const o of w.bricks) if (o.type === 'steel') o.streakHits = 0;
 }
 
-function checkWin(w: World, x: number, y: number): void {
+export function checkWin(w: World, x: number, y: number): void {
   if (w.status !== 'playing' && w.status !== 'serve') return;
   if (w.bricks.some(counts)) return;
   w.status = 'won';

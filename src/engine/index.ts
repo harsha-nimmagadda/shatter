@@ -10,3 +10,4 @@ export * from './powerups';
 export * from './campaign';
 export * from './validate';
 export * from './generator';
+export * from './sync';
